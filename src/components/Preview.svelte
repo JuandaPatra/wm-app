@@ -59,6 +59,17 @@
   function up(e) {
     pointers.delete(e.pointerId);
   }
+
+  // Alternatif keyboard untuk geser: tombol panah (Shift = langkah besar).
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  function key(e) {
+    const d = ARROWS[e.key];
+    if (!d || settings.mode !== 'single') return;
+    e.preventDefault();
+    const step = e.shiftKey ? 0.05 : 0.01;
+    settings.x = clamp(settings.x + d[0] * step, 0, 1);
+    settings.y = clamp(settings.y + d[1] * step, 0, 1);
+  }
 </script>
 
 <div class="canvas-wrap">
@@ -68,6 +79,11 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={up}
-    aria-label="Pratinjau foto dengan watermark"
+    onkeydown={key}
+    tabindex={settings.mode === 'single' ? 0 : -1}
+    role={settings.mode === 'single' ? 'application' : 'img'}
+    aria-label={settings.mode === 'single'
+      ? 'Pratinjau foto dengan watermark. Tombol panah menggeser watermark.'
+      : 'Pratinjau foto dengan watermark'}
   ></canvas>
 </div>

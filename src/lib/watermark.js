@@ -41,7 +41,7 @@ export function drawGuide(ctx, W, H) {
   ctx.fillStyle = 'rgba(0,0,0,.45)';
   ctx.fillRect(0, 0, W, gy);
   ctx.fillRect(0, gy + gh, W, H - gy - gh);
-  ctx.strokeStyle = 'rgba(29,155,240,.9)';
+  ctx.strokeStyle = '#ffd600';
   ctx.lineWidth = Math.max(2, W / 400);
   ctx.setLineDash([W / 60, W / 90]);
   ctx.strokeRect(0, gy, W, gh);

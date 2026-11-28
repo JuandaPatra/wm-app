@@ -80,7 +80,8 @@
 
   function showResults(files) {
     for (const r of results) URL.revokeObjectURL(r.url);
-    results = files.map((f) => ({ name: f.name, url: URL.createObjectURL(f) }));
+    // files berurutan sama dengan photos (lihat exportAll)
+    results = files.map((f, i) => ({ name: f.name, url: URL.createObjectURL(f), w: photos[i]?.fullW, h: photos[i]?.fullH }));
   }
 
   async function exportAll() {
@@ -169,16 +170,18 @@
 
 <svelte:window ondragover={(e) => e.preventDefault()} ondrop={onDrop} />
 
-<main>
+<header>
   <h1>Watermark Foto</h1>
+</header>
 
+<main>
   <input bind:this={fileInput} id="file" type="file" accept="image/*" multiple hidden onchange={onPick} />
 
   {#if !photos.length}
-    <label id="drop" for="file">
+    <button id="drop" onclick={() => fileInput.click()} disabled={busy}>
       <b>{busy ? 'Memproses…' : 'Pilih foto'}</b>
       dari galeri atau kamera (maksimal {MAX_PHOTOS})
-    </label>
+    </button>
     <p class="note">Foto diproses di perangkat Anda dan tidak pernah diunggah ke server.</p>
   {:else}
     <Preview photo={active} />
@@ -187,8 +190,8 @@
     <div class="thumbs">
       {#each photos as p (p.id)}
         <div class="thumb" class:on={p.id === active?.id}>
-          <button class="pick" onclick={() => (activeId = p.id)} aria-label="Pilih foto {p.name}">
-            <img src={p.thumb} alt="" />
+          <button class="pick" onclick={() => (activeId = p.id)} aria-label="Pilih foto {p.name}" aria-pressed={p.id === active?.id}>
+            <img src={p.thumb} alt="" width="64" height="64" />
           </button>
           <button class="x" onclick={() => removePhoto(p.id)} aria-label="Hapus foto {p.name}">×</button>
         </div>
@@ -216,7 +219,7 @@
       <section class="results">
         <p class="hint">Hasil akhir. Tekan lama gambar untuk menyimpan ke Galeri atau membagikan.</p>
         {#each results as r (r.url)}
-          <img src={r.url} alt="Hasil {r.name}" />
+          <img src={r.url} alt="Hasil {r.name}" width={r.w} height={r.h} />
         {/each}
       </section>
     {/if}

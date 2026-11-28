@@ -14,10 +14,10 @@
     spellcheck="false"
   />
 
-  <span class="lbl">Gaya</span>
-  <div class="seg">
-    <button class:on={settings.mode === 'single'} onclick={() => (settings.mode = 'single')}>Satu</button>
-    <button class:on={settings.mode === 'tile'} onclick={() => (settings.mode = 'tile')}>Berulang</button>
+  <span class="lbl" id="lbl-mode">Gaya</span>
+  <div class="seg" role="group" aria-labelledby="lbl-mode">
+    <button class:on={settings.mode === 'single'} aria-pressed={settings.mode === 'single'} onclick={() => (settings.mode = 'single')}>Satu</button>
+    <button class:on={settings.mode === 'tile'} aria-pressed={settings.mode === 'tile'} onclick={() => (settings.mode = 'tile')}>Berulang</button>
   </div>
 
   <label for="size">Ukuran</label>
@@ -31,10 +31,10 @@
     <input id="rot" type="range" min="-45" max="45" step="1" bind:value={settings.rot} />
   {/if}
 
-  <span class="lbl">Warna</span>
-  <div class="seg">
-    <button class:on={settings.color === '#ffffff'} onclick={() => (settings.color = '#ffffff')}>Putih</button>
-    <button class:on={settings.color === '#000000'} onclick={() => (settings.color = '#000000')}>Hitam</button>
+  <span class="lbl" id="lbl-color">Warna</span>
+  <div class="seg" role="group" aria-labelledby="lbl-color">
+    <button class:on={settings.color === '#ffffff'} aria-pressed={settings.color === '#ffffff'} onclick={() => (settings.color = '#ffffff')}>Putih</button>
+    <button class:on={settings.color === '#000000'} aria-pressed={settings.color === '#000000'} onclick={() => (settings.color = '#000000')}>Hitam</button>
   </div>
 
   <label class="chk">
