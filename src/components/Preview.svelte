@@ -1,11 +1,12 @@
 <script>
-  import { settings } from '../lib/settings.svelte.js';
+  import { settings, effectiveSettings } from '../lib/settings.svelte.js';
   import { drawWatermark, drawGuide } from '../lib/watermark.js';
 
-  let { photo } = $props();
+  let { photo, guideSpec = { ratio: 16 / 9, label: '16:9' }, onUpdatePos } = $props();
   let cv = $state();
+  let comparing = $state(false);
 
-  // Gambar ulang setiap kali foto atau pengaturan berubah.
+  // Gambar ulang setiap kali foto, posisi khusus, panduan, atau pengaturan berubah.
   $effect(() => {
     if (!cv || !photo) return;
     const { base } = photo;
@@ -16,8 +17,10 @@
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.drawImage(base, 0, 0);
-    drawWatermark(ctx, cv.width, cv.height, settings);
-    if (settings.guide) drawGuide(ctx, cv.width, cv.height);
+    if (!comparing) {
+      drawWatermark(ctx, cv.width, cv.height, effectiveSettings(photo, settings));
+      if (settings.guide) drawGuide(ctx, cv.width, cv.height, guideSpec.ratio, guideSpec.label);
+    }
   });
 
   // ---- Geser (1 jari) dan cubit (2 jari) ----
@@ -30,6 +33,15 @@
     const [a, b] = [...pointers.values()];
     return Math.hypot(a.x - b.x, a.y - b.y) || 1;
   };
+
+  function setPosition(nx, ny) {
+    if (photo?.pos && onUpdatePos) {
+      onUpdatePos(nx, ny);
+    } else {
+      settings.x = nx;
+      settings.y = ny;
+    }
+  }
 
   function down(e) {
     cv.setPointerCapture(e.pointerId);
@@ -49,8 +61,8 @@
     p.x = e.clientX;
     p.y = e.clientY;
     if (pointers.size === 1 && settings.mode === 'single') {
-      settings.x = clamp(settings.x + dx / r.width, 0, 1);
-      settings.y = clamp(settings.y + dy / r.height, 0, 1);
+      const cur = photo?.pos ?? settings;
+      setPosition(clamp(cur.x + dx / r.width, 0, 1), clamp(cur.y + dy / r.height, 0, 1));
     } else if (pointers.size === 2) {
       settings.size = clamp((startSize * dist()) / startDist, 0.015, 0.2);
     }
@@ -67,8 +79,21 @@
     if (!d || settings.mode !== 'single') return;
     e.preventDefault();
     const step = e.shiftKey ? 0.05 : 0.01;
-    settings.x = clamp(settings.x + d[0] * step, 0, 1);
-    settings.y = clamp(settings.y + d[1] * step, 0, 1);
+    const cur = photo?.pos ?? settings;
+    setPosition(clamp(cur.x + d[0] * step, 0, 1), clamp(cur.y + d[1] * step, 0, 1));
+  }
+
+  function compareKeyDown(e) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      comparing = true;
+    }
+  }
+
+  function compareKeyUp(e) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      comparing = false;
+    }
   }
 </script>
 
@@ -86,4 +111,30 @@
       ? 'Pratinjau foto dengan watermark. Tombol panah menggeser watermark.'
       : 'Pratinjau foto dengan watermark'}
   ></canvas>
+</div>
+
+<div class="preview-bar">
+  <span class="preview-info">
+    {#if settings.mode === 'single'}
+      {photo?.pos ? 'Posisi khusus foto ini' : 'Posisi global semua foto'}
+    {:else}
+      Mode berulang ({settings.tileRot}°)
+    {/if}
+  </span>
+  <button
+    type="button"
+    class="chip-btn compare-btn"
+    class:on={comparing}
+    aria-pressed={comparing}
+    onpointerdown={() => (comparing = true)}
+    onpointerup={() => (comparing = false)}
+    onpointerleave={() => (comparing = false)}
+    onpointercancel={() => (comparing = false)}
+    onkeydown={compareKeyDown}
+    onkeyup={compareKeyUp}
+    onblur={() => (comparing = false)}
+    oncontextmenu={(e) => e.preventDefault()}
+  >
+    {comparing ? 'Menampilkan asli' : 'Tahan: Lihat asli'}
+  </button>
 </div>

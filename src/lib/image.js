@@ -1,4 +1,5 @@
 import { drawWatermark } from './watermark.js';
+import { effectiveSettings } from './settings.svelte.js';
 
 export const MAX_EDGE = 4096; // batas resolusi X; juga aman untuk memori canvas HP
 export const PREVIEW_EDGE = 1280;
@@ -53,14 +54,13 @@ export async function loadPhoto(file) {
     const t = THUMB_EDGE / Math.max(base.width, base.height);
     const thumb = scaledCanvas(img, Math.round(base.width * t), Math.round(base.height * t)).toDataURL('image/jpeg', 0.7);
     const name = (file.name || 'foto').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_').slice(0, 40) || 'foto';
-    return { id: nextId++, file, name, fullW, fullH, base, thumb, downscaled: k < 1 };
+    return { id: nextId++, file, name, fullW, fullH, base, thumb, downscaled: k < 1, pos: null };
   } finally {
     release(img);
   }
 }
 
-/** Render resolusi penuh + watermark, encode JPEG (otomatis membuang EXIF/GPS). */
-export async function exportPhoto(photo, settings) {
+async function renderExportCanvas(photo, settings) {
   const img = await decode(photo.file);
   const c = document.createElement('canvas');
   c.width = photo.fullW;
@@ -68,14 +68,35 @@ export async function exportPhoto(photo, settings) {
   const ctx = c.getContext('2d');
   ctx.drawImage(img, 0, 0, c.width, c.height);
   release(img);
-  drawWatermark(ctx, c.width, c.height, settings);
+  drawWatermark(ctx, c.width, c.height, effectiveSettings(photo, settings));
+  return c;
+}
 
+/** Render resolusi penuh + watermark, encode JPEG (otomatis membuang EXIF/GPS). */
+export async function exportPhoto(photo, settings) {
+  const c = await renderExportCanvas(photo, settings);
   let blob = null;
-  for (const q of [0.92, 0.86, 0.8, 0.72, 0.65]) {
-    blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
-    if (blob && blob.size <= MAX_BYTES) break;
+  try {
+    for (const q of [0.92, 0.86, 0.8, 0.72, 0.65]) {
+      blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+      if (blob && blob.size <= MAX_BYTES) break;
+    }
+  } finally {
+    c.width = c.height = 0; // bebaskan memori
   }
-  c.width = c.height = 0; // bebaskan memori
   if (!blob) throw new Error('encode gagal');
   return new File([blob], `${photo.name}-wm.jpg`, { type: 'image/jpeg' });
+}
+
+/** Render resolusi penuh + watermark sebagai PNG Blob untuk disalin ke clipboard. */
+export async function exportPhotoPngBlob(photo, settings) {
+  const c = await renderExportCanvas(photo, settings);
+  let blob = null;
+  try {
+    blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  } finally {
+    c.width = c.height = 0;
+  }
+  if (!blob) throw new Error('encode png gagal');
+  return blob;
 }

@@ -3,16 +3,22 @@
   import Preview from './components/Preview.svelte';
   import Controls from './components/Controls.svelte';
   import { settings, persist } from './lib/settings.svelte.js';
-  import { loadPhoto, exportPhoto } from './lib/image.js';
+  import { loadPhoto, exportPhoto, exportPhotoPngBlob } from './lib/image.js';
+  import { getXGuideSpec, getSnapCoords } from './lib/watermark.js';
 
   const MAX_PHOTOS = 4; // batas X per postingan
 
   let photos = $state.raw([]);
   let activeId = $state(null);
-  let active = $derived(photos.find((p) => p.id === activeId) ?? photos[0]);
+  let activeIndex = $derived.by(() => {
+    const idx = photos.findIndex((p) => p.id === activeId);
+    return idx >= 0 ? idx : 0;
+  });
+  let active = $derived(photos[activeIndex] ?? photos[0]);
+  let guideSpec = $derived(getXGuideSpec(activeIndex, photos.length));
   let busy = $state(false);
   let toastMsg = $state('');
-  let results = $state.raw([]); // [{name, url}]
+  let results = $state.raw([]); // [{name, url, w, h, size}]
   let fileInput = $state();
   let toastTimer;
   let prepared = null; // cache hasil ekspor: {key, files}
@@ -26,6 +32,12 @@
     toastMsg = msg;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toastMsg = ''), 5000);
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
   // ---------- Foto ----------
@@ -61,6 +73,50 @@
     clearResults();
   }
 
+  function movePhoto(id, delta) {
+    const idx = photos.findIndex((p) => p.id === id);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= photos.length) return;
+    const next = [...photos];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    photos = next;
+    clearResults();
+  }
+
+  function updateActivePos(x, y) {
+    if (!active) return;
+    photos = photos.map((p) => (p.id === active.id ? { ...p, pos: { x, y } } : p));
+    clearResults();
+  }
+
+  function toggleCustomPos(enabled) {
+    if (!active) return;
+    const nextPos = enabled ? { x: settings.x, y: settings.y } : null;
+    photos = photos.map((p) => (p.id === active.id ? { ...p, pos: nextPos } : p));
+    clearResults();
+  }
+
+  function applyPosToAll() {
+    if (!active?.pos) return;
+    settings.x = active.pos.x;
+    settings.y = active.pos.y;
+    photos = photos.map((p) => ({ ...p, pos: null }));
+    clearResults();
+    toast('Posisi diterapkan ke semua foto.');
+  }
+
+  function snapPos(posKey) {
+    if (!active) return;
+    const { x, y } = getSnapCoords(posKey, active.fullW, active.fullH, guideSpec.ratio, settings.guide);
+    if (active.pos) {
+      updateActivePos(x, y);
+    } else {
+      settings.x = x;
+      settings.y = y;
+      clearResults();
+    }
+  }
+
   function onPick(e) {
     addFiles(e.currentTarget.files);
     e.currentTarget.value = '';
@@ -69,6 +125,48 @@
   function onDrop(e) {
     e.preventDefault();
     if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+  }
+
+  function onPaste(e) {
+    const items = [...(e.clipboardData?.items || [])];
+    const files = items
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (!files.length && e.clipboardData?.files?.length) {
+      files.push(...[...e.clipboardData.files].filter((f) => f.type.startsWith('image/')));
+    }
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  }
+
+  async function pasteFromClipboard() {
+    if (busy) return;
+    if (!navigator.clipboard?.read) {
+      return toast('Tempel tombol tidak didukung browser ini. Gunakan Ctrl+V.');
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      const files = [];
+      let n = 1;
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const ext = imgType.split('/')[1]?.replace(/[^\w]/g, '') || 'png';
+          files.push(new File([blob], `clipboard-${n++}.${ext}`, { type: imgType }));
+        }
+      }
+      if (!files.length) return toast('Tidak ada gambar di clipboard.');
+      await addFiles(files);
+    } catch (e) {
+      if (e?.name === 'NotAllowedError') {
+        toast('Izin clipboard ditolak. Gunakan Ctrl+V untuk menempel.');
+      } else {
+        toast('Gagal membaca clipboard. Gunakan Ctrl+V.');
+      }
+    }
   }
 
   // ---------- Ekspor ----------
@@ -81,12 +179,21 @@
   function showResults(files) {
     for (const r of results) URL.revokeObjectURL(r.url);
     // files berurutan sama dengan photos (lihat exportAll)
-    results = files.map((f, i) => ({ name: f.name, url: URL.createObjectURL(f), w: photos[i]?.fullW, h: photos[i]?.fullH }));
+    results = files.map((f, i) => ({
+      name: f.name,
+      url: URL.createObjectURL(f),
+      w: photos[i]?.fullW,
+      h: photos[i]?.fullH,
+      size: f.size
+    }));
   }
 
   async function exportAll() {
     const s = $state.snapshot(settings);
-    const key = JSON.stringify({ ...s, guide: 0 }) + photos.map((p) => p.id).join();
+    const key =
+      JSON.stringify({ ...s, guide: 0 }) +
+      '|' +
+      photos.map((p) => `${p.id}:${p.pos?.x ?? ''},${p.pos?.y ?? ''}`).join('|');
     if (prepared && prepared.key === key) return prepared.files;
     const files = [];
     for (const p of photos) files.push(await exportPhoto(p, s)); // satu per satu: hemat memori
@@ -119,7 +226,29 @@
       }
     }
     showResults(files);
-    toast('Menu bagikan tidak tersedia. Tekan lama gambar hasil untuk menyimpan.');
+    toast('Menu bagikan tidak tersedia. Unduh atau tekan lama hasil di bawah.');
+  }
+
+  async function copyActive() {
+    if (busy || !active) return;
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      return toast('Salin gambar tidak didukung browser ini. Gunakan Simpan.');
+    }
+    busy = true;
+    try {
+      const s = $state.snapshot(settings);
+      const blob = await exportPhotoPngBlob(active, s);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('Foto aktif disalin ke clipboard (siap Ctrl+V ke X).');
+    } catch (e) {
+      if (e?.name === 'NotAllowedError') {
+        toast('Izin clipboard ditolak atau kedaluwarsa. Coba klik Salin sekali lagi.');
+      } else {
+        toast('Gagal menyalin ke clipboard. Gunakan Simpan.');
+      }
+    } finally {
+      busy = false;
+    }
   }
 
   async function save() {
@@ -139,7 +268,7 @@
         setTimeout(() => URL.revokeObjectURL(url), 15000);
         await new Promise((r) => setTimeout(r, 300));
       }
-      toast('Diunduh. Di iPhone, agar masuk Galeri: pakai Bagikan lalu Simpan Gambar.');
+      toast('Diunduh. Jika ada yang terblokir browser, unduh satu per satu di bawah.');
     } catch {
       toast('Gagal membuat gambar. Coba lagi.');
     } finally {
@@ -147,7 +276,7 @@
     }
   }
 
-  // ---------- Share Target (Android, PWA terpasang): foto dari galeri → "Bagikan" → app ini ----------
+  // ---------- Share Target (Android, PWA terpasang): foto dari galeri -> "Bagikan" -> app ini ----------
   onMount(async () => {
     const params = new URLSearchParams(location.search);
     if (!params.has('shared') || !('caches' in window)) return;
@@ -168,7 +297,7 @@
   });
 </script>
 
-<svelte:window ondragover={(e) => e.preventDefault()} ondrop={onDrop} />
+<svelte:window ondragover={(e) => e.preventDefault()} ondrop={onDrop} onpaste={onPaste} />
 
 <header>
   <h1>Watermark Foto</h1>
@@ -178,48 +307,99 @@
   <input bind:this={fileInput} id="file" type="file" accept="image/*" multiple hidden onchange={onPick} />
 
   {#if !photos.length}
-    <button id="drop" onclick={() => fileInput.click()} disabled={busy}>
-      <b>{busy ? 'Memproses…' : 'Pilih foto'}</b>
-      dari galeri atau kamera (maksimal {MAX_PHOTOS})
+    <button type="button" id="drop" onclick={() => fileInput.click()} disabled={busy}>
+      <b>{busy ? 'Memproses...' : 'Pilih foto'}</b>
+      dari galeri, kamera, drag & drop, atau Ctrl+V (maksimal {MAX_PHOTOS})
+    </button>
+    <button type="button" class="btn sec paste-btn" onclick={pasteFromClipboard} disabled={busy}>
+      Tempel gambar dari clipboard
     </button>
     <p class="note">Foto diproses di perangkat Anda dan tidak pernah diunggah ke server.</p>
   {:else}
-    <Preview photo={active} />
-    <p class="hint">Geser watermark dengan satu jari, cubit dengan dua jari untuk mengubah ukuran.</p>
+    <Preview photo={active} {guideSpec} onUpdatePos={updateActivePos} />
+    <p class="hint">Geser watermark dengan satu jari, cubit dua jari untuk ukuran. Tekan Ctrl+V kapan saja untuk menambah foto.</p>
 
     <div class="thumbs">
-      {#each photos as p (p.id)}
+      {#each photos as p, idx (p.id)}
         <div class="thumb" class:on={p.id === active?.id}>
-          <button class="pick" onclick={() => (activeId = p.id)} aria-label="Pilih foto {p.name}" aria-pressed={p.id === active?.id}>
+          <button
+            type="button"
+            class="pick"
+            onclick={() => (activeId = p.id)}
+            aria-label="Pilih foto {idx + 1}: {p.name}"
+            aria-pressed={p.id === active?.id}
+          >
             <img src={p.thumb} alt="" width="64" height="64" />
           </button>
-          <button class="x" onclick={() => removePhoto(p.id)} aria-label="Hapus foto {p.name}">×</button>
+          <button type="button" class="x" onclick={() => removePhoto(p.id)} aria-label="Hapus foto {p.name}">×</button>
         </div>
       {/each}
       {#if photos.length < MAX_PHOTOS}
-        <button class="thumb add" onclick={() => fileInput.click()} disabled={busy} aria-label="Tambah foto">+</button>
+        <button type="button" class="thumb add" onclick={() => fileInput.click()} disabled={busy} aria-label="Tambah foto">+</button>
       {/if}
     </div>
 
-    <Controls />
+    {#if photos.length > 1 && active}
+      <div class="reorder-bar">
+        <span>Urutan di X: foto {activeIndex + 1} dari {photos.length}</span>
+        <div class="reorder-btns">
+          <button
+            type="button"
+            class="chip-btn"
+            onclick={() => movePhoto(active.id, -1)}
+            disabled={activeIndex === 0}
+            aria-label="Geser foto ke kiri"
+          >
+            Geser kiri
+          </button>
+          <button
+            type="button"
+            class="chip-btn"
+            onclick={() => movePhoto(active.id, 1)}
+            disabled={activeIndex === photos.length - 1}
+            aria-label="Geser foto ke kanan"
+          >
+            Geser kanan
+          </button>
+        </div>
+      </div>
+    {/if}
 
-    <div class="row">
-      <button class="btn" onclick={share} disabled={busy}>{busy ? 'Memproses…' : 'Bagikan'}</button>
-      <button class="btn sec" onclick={save} disabled={busy}>Simpan</button>
+    <Controls
+      activePhoto={active}
+      photoCount={photos.length}
+      {guideSpec}
+      onToggleCustomPos={toggleCustomPos}
+      onApplyPosToAll={applyPosToAll}
+      onSnapPos={snapPos}
+    />
+
+    <div class="row action-row">
+      <button type="button" class="btn" onclick={share} disabled={busy}>{busy ? 'Memproses...' : 'Bagikan'}</button>
+      <button type="button" class="btn sec" onclick={copyActive} disabled={busy}>Salin</button>
+      <button type="button" class="btn sec" onclick={save} disabled={busy}>Simpan</button>
     </div>
     {#if active}
       <p class="meta">
-        Keluaran: {active.fullW} × {active.fullH} px, JPEG (di bawah 5 MB){active.downscaled
+        Keluaran: {active.fullW} × {active.fullH} px, JPEG{results[activeIndex]
+          ? ` (${formatBytes(results[activeIndex].size)})`
+          : ' (maks. 5 MB)'}{active.downscaled
           ? ', diperkecil agar sesuai batas X'
           : ''}. Data lokasi (EXIF) dibuang.
       </p>
     {/if}
 
     {#if results.length}
-      <section class="results">
-        <p class="hint">Hasil akhir. Tekan lama gambar untuk menyimpan ke Galeri atau membagikan.</p>
+      <section class="results" aria-label="Hasil ekspor">
+        <p class="hint">Hasil akhir. Tekan lama gambar untuk simpan ke Galeri atau pakai tombol unduh per foto:</p>
         {#each results as r (r.url)}
-          <img src={r.url} alt="Hasil {r.name}" width={r.w} height={r.h} />
+          <div class="result-card">
+            <img src={r.url} alt="Hasil {r.name}" width={r.w} height={r.h} />
+            <div class="result-foot">
+              <span class="result-meta">{r.name} ({formatBytes(r.size)})</span>
+              <a class="btn sec dl-link" href={r.url} download={r.name}>Unduh</a>
+            </div>
+          </div>
         {/each}
       </section>
     {/if}
